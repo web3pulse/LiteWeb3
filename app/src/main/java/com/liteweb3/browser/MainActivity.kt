@@ -725,10 +725,12 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         controller.disable(ext, WebExtensionController.EnableSource.USER)
                     }
-                    op.accept({ updated ->
-                        installedExtensions[updated.id] = updated
-                        runOnUiThread { renderExtensions() }
-                    }, {
+                   op.accept({ updated ->
+    if (updated != null) {
+    installedExtensions[updated.id] = updated
+}
+    runOnUiThread { renderExtensions() }
+}, {
                         runOnUiThread { toast("Could not update extension state") }
                     })
                 }
@@ -819,12 +821,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun installExtensionFromUri(uri: String, onSuccess: (() -> Unit)? = null) {
         toast("Installing extension...")
-        runtime.webExtensionController.install(uri).accept({ ext ->
-            registerExtension(ext)
-            runOnUiThread {
-                toast("Installed: ${ext.metaData.name ?: ext.id}")
-                onSuccess?.invoke()
-            }
+       runtime.webExtensionController.install(uri).accept({ ext ->
+    if (ext != null) {
+        registerExtension(ext)
+        runOnUiThread {
+            toast("Installed: ${ext.metaData.name ?: ext.id}")
+            onSuccess?.invoke()
+        }
+    }
+}, {
         }, { err ->
             runOnUiThread {
                 toast("Install failed: ${err?.message ?: "unknown error"}")
