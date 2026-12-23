@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -55,10 +56,17 @@ class MainActivity : AppCompatActivity() {
     private val installedExtensions = linkedMapOf<String, WebExtension>()
     private val extensionActions = mutableMapOf<String, WebExtension.Action>()
     private val extensionIcons = mutableMapOf<String, Bitmap?>()
+    private val extensionMetadata = mutableMapOf<String, ExtensionMetadata>()
 
     private var activePopupDialog: AlertDialog? = null
     private var isManualFullscreen = false
     private var isWebFullscreen = false
+
+    private data class ExtensionMetadata(
+        val name: String,
+        val version: String,
+        val enabled: Boolean
+    )
 
     private val xpiPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -197,128 +205,178 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupExtensionController() {
-        val controller = runtime.webExtensionController
-
-        controller.promptDelegate = object : WebExtensionController.PromptDelegate {
-            override fun onInstallPromptRequest(
-                extension: WebExtension,
-                permissions: Array<out String>,
-                origins: Array<out String>
-            ): GeckoResult<WebExtension.PermissionPromptResponse> {
-                val result = GeckoResult<WebExtension.PermissionPromptResponse>()
-                runOnUiThread {
-                    val name = extension.metaData.name ?: extension.id
-                    val permText = buildString {
-                        append("Install \"$name\"?")
-                        if (permissions.isNotEmpty()) {
-                            append("\n\nPermissions:\n")
-                            permissions.take(8).forEach { append("• ").append(it).append("\n") }
-                            if (permissions.size > 8) append("• ...and ${permissions.size - 8} more")
-                        }
-                        if (origins.isNotEmpty()) {
-                            append("\nSites access: ${origins.size} site pattern(s)")
-                        }
-                    }
-
-                    MaterialAlertDialogBuilder(this@MainActivity)
-                        .setTitle("Add Extension")
-                        .setMessage(permText)
-                        .setCancelable(false)
-                        .setPositiveButton("Allow") { _, _ ->
-                            result.complete(
-                                WebExtension.PermissionPromptResponse(
-                                    true, // isPermissionsGranted
-                                    true  // isPrivateModeGranted
-                                )
-                            )
-                        }
-                        .setNegativeButton("Cancel") { _, _ ->
-                            result.complete(
-                                WebExtension.PermissionPromptResponse(
-                                    false,
-                                    false
-                                )
-                            )
-                        }
-                        .show()
-                }
-                return result
-            }
+        val controller = try {
+            runtime.webExtensionController
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Could not initialize the WebExtension controller", e)
+            return
         }
 
-        // Load already-installed extensions and register delegates
-        controller.list().accept({ list ->
-            list?.forEach { ext ->
-                registerExtension(ext)
+        try {
+            controller.promptDelegate = object : WebExtensionController.PromptDelegate {
+                override fun onInstallPromptRequest(
+                    extension: WebExtension,
+                    permissions: Array<out String>,
+                    origins: Array<out String>
+                ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                    val result = GeckoResult<WebExtension.PermissionPromptResponse>()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            result.complete(WebExtension.PermissionPromptResponse(false, false))
+                            return@runOnUiThread
+                        }
+                        val name = getExtensionMetadata(extension).name
+                        val permText = buildString {
+                            append("Install \"$name\"?")
+                            if (permissions.isNotEmpty()) {
+                                append("\n\nPermissions:\n")
+                                permissions.take(8).forEach { append("• ").append(it).append("\n") }
+                                if (permissions.size > 8) append("• ...and ${permissions.size - 8} more")
+                            }
+                            if (origins.isNotEmpty()) {
+                                append("\nSites access: ${origins.size} site pattern(s)")
+                            }
+                        }
+
+                        try {
+                            MaterialAlertDialogBuilder(this@MainActivity)
+                                .setTitle("Add Extension")
+                                .setMessage(permText)
+                                .setCancelable(false)
+                                .setPositiveButton("Allow") { _, _ ->
+                                    result.complete(
+                                        WebExtension.PermissionPromptResponse(
+                                            true,
+                                            true
+                                        )
+                                    )
+                                }
+                                .setNegativeButton("Cancel") { _, _ ->
+                                    result.complete(
+                                        WebExtension.PermissionPromptResponse(
+                                            false,
+                                            false
+                                        )
+                                    )
+                                }
+                                .show()
+                        } catch (e: RuntimeException) {
+                            Log.w(TAG, "Could not display the extension permission prompt", e)
+                            result.complete(WebExtension.PermissionPromptResponse(false, false))
+                        }
+                    }
+                    return result
+                }
             }
-        }, { /* ignore initial error */ })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not configure the extension permission prompt", e)
+        }
+
+        try {
+            controller.list().accept({ list ->
+                list.orEmpty().forEach { extension ->
+                    registerExtension(extension)
+                }
+            }, { error ->
+                Log.w(TAG, "Could not load installed extensions", error)
+            })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not request the installed extensions list", e)
+        }
     }
 
     private fun registerExtension(extension: WebExtension) {
         installedExtensions[extension.id] = extension
+        extensionMetadata[extension.id] = readExtensionMetadata(extension)
 
-        extension.metaData.icon?.getBitmap(72)?.accept({ bmp ->
-            extensionIcons[extension.id] = bmp
-        }, { /* ignore icon load failure */ })
+        try {
+            extension.metaData.icon?.getBitmap(72)?.accept({ bitmap ->
+                if (bitmap != null) {
+                    extensionIcons[extension.id] = bitmap
+                }
+            }, { error ->
+                Log.w(TAG, "Could not load the icon for ${extension.id}", error)
+            })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not request the icon for ${extension.id}", e)
+        }
 
-        extension.setActionDelegate(object : WebExtension.ActionDelegate {
-            override fun onBrowserAction(
-                ext: WebExtension,
-                session: GeckoSession?,
-                action: WebExtension.Action
-            ) {
-                extensionActions[ext.id] = action
-                action.icon?.getBitmap(72)?.accept({ bmp ->
-                    if (bmp != null) {
-                        extensionIcons[ext.id] = bmp
+        try {
+            extension.setActionDelegate(object : WebExtension.ActionDelegate {
+                override fun onBrowserAction(
+                    ext: WebExtension,
+                    session: GeckoSession?,
+                    action: WebExtension.Action
+                ) {
+                    extensionActions[ext.id] = action
+                    try {
+                        action.icon?.getBitmap(72)?.accept({ bitmap ->
+                            if (bitmap != null) {
+                                extensionIcons[ext.id] = bitmap
+                            }
+                        }, { error ->
+                            Log.w(TAG, "Could not load the action icon for ${ext.id}", error)
+                        })
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Could not request the action icon for ${ext.id}", e)
                     }
-                }, { /* ignore */ })
-            }
-
-            override fun onPageAction(
-                ext: WebExtension,
-                session: GeckoSession?,
-                action: WebExtension.Action
-            ) {
-                extensionActions[ext.id] = action
-            }
-
-            override fun onOpenPopup(
-                ext: WebExtension,
-                action: WebExtension.Action
-            ): GeckoResult<GeckoSession> {
-                extensionActions[ext.id] = action
-                val popupSession = GeckoSession()
-                runOnUiThread {
-                    showExtensionPopup(ext.metaData.name ?: ext.id, popupSession)
                 }
-                return GeckoResult.fromValue(popupSession)
-            }
 
-            override fun onTogglePopup(
-                ext: WebExtension,
-                action: WebExtension.Action
-            ): GeckoResult<GeckoSession>? {
-                if (activePopupDialog?.isShowing == true) {
-                    activePopupDialog?.dismiss()
-                    activePopupDialog = null
-                    return null
+                override fun onPageAction(
+                    ext: WebExtension,
+                    session: GeckoSession?,
+                    action: WebExtension.Action
+                ) {
+                    extensionActions[ext.id] = action
                 }
-                return onOpenPopup(ext, action)
-            }
-        })
 
-        extension.setTabDelegate(object : WebExtension.TabDelegate {
-            override fun onNewTab(
-                source: WebExtension,
-                details: WebExtension.CreateTabDetails
-            ): GeckoResult<GeckoSession> {
-                val targetUrl = details.url ?: HOME_URL
-                val makeActive = details.active != false
-                val newTab = createNewTab(targetUrl, switchTo = makeActive, loadImmediately = false)
-                return GeckoResult.fromValue(newTab.session)
-            }
-        })
+                override fun onOpenPopup(
+                    ext: WebExtension,
+                    action: WebExtension.Action
+                ): GeckoResult<GeckoSession> {
+                    extensionActions[ext.id] = action
+                    val popupSession = GeckoSession()
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) {
+                            popupSession.close()
+                        } else {
+                            showExtensionPopup(getExtensionMetadata(ext).name, popupSession)
+                        }
+                    }
+                    return GeckoResult.fromValue(popupSession)
+                }
+
+                override fun onTogglePopup(
+                    ext: WebExtension,
+                    action: WebExtension.Action
+                ): GeckoResult<GeckoSession>? {
+                    if (activePopupDialog?.isShowing == true) {
+                        activePopupDialog?.dismiss()
+                        activePopupDialog = null
+                        return null
+                    }
+                    return onOpenPopup(ext, action)
+                }
+            })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not configure actions for ${extension.id}", e)
+        }
+
+        try {
+            extension.setTabDelegate(object : WebExtension.TabDelegate {
+                override fun onNewTab(
+                    source: WebExtension,
+                    details: WebExtension.CreateTabDetails
+                ): GeckoResult<GeckoSession> {
+                    val targetUrl = details.url ?: HOME_URL
+                    val makeActive = details.active != false
+                    val newTab = createNewTab(targetUrl, switchTo = makeActive, loadImmediately = false)
+                    return GeckoResult.fromValue(newTab.session)
+                }
+            })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not configure tab creation for ${extension.id}", e)
+        }
     }
 
     @SuppressLint("InflateParams")
@@ -406,7 +464,9 @@ class MainActivity : AppCompatActivity() {
                 tab.url = url ?: HOME_URL
                 if (tab === currentTab()) {
                     runOnUiThread {
-                        if (!binding.urlEditText.hasFocus()) {
+                        if (!isFinishing && !isDestroyed &&
+                            tab === currentTab() && !binding.urlEditText.hasFocus()
+                        ) {
                             updateAddressBar(tab.url)
                         }
                     }
@@ -416,14 +476,22 @@ class MainActivity : AppCompatActivity() {
             override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) {
                 tab.canGoBack = canGoBack
                 if (tab === currentTab()) {
-                    runOnUiThread { updateNavButtons(tab) }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && tab === currentTab()) {
+                            updateNavButtons(tab)
+                        }
+                    }
                 }
             }
 
             override fun onCanGoForward(s: GeckoSession, canGoForward: Boolean) {
                 tab.canGoForward = canGoForward
                 if (tab === currentTab()) {
-                    runOnUiThread { updateNavButtons(tab) }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && tab === currentTab()) {
+                            updateNavButtons(tab)
+                        }
+                    }
                 }
             }
 
@@ -438,6 +506,9 @@ class MainActivity : AppCompatActivity() {
                 tab.progress = progress
                 if (tab === currentTab()) {
                     runOnUiThread {
+                        if (isFinishing || isDestroyed || tab !== currentTab()) {
+                            return@runOnUiThread
+                        }
                         binding.progressBar.isVisible = progress in 1..99
                         binding.progressBar.progress = progress
                         binding.btnRefresh.setImageResource(
@@ -456,7 +527,9 @@ class MainActivity : AppCompatActivity() {
             override fun onFullScreen(s: GeckoSession, fullScreen: Boolean) {
                 isWebFullscreen = fullScreen
                 runOnUiThread {
-                    applyFullscreenUi(fullScreen || isManualFullscreen)
+                    if (!isFinishing && !isDestroyed) {
+                        applyFullscreenUi(fullScreen || isManualFullscreen)
+                    }
                 }
             }
         }
@@ -465,11 +538,16 @@ class MainActivity : AppCompatActivity() {
     private fun switchToTab(index: Int) {
         if (index !in tabs.indices) return
 
-        currentTab()?.session?.setActive(false)
+        val tab = tabs[index]
+        val previousTab = currentTab()
+        if (previousTab?.session !== tab.session) {
+            previousTab?.session?.setActive(false)
+        }
         activeTabIndex = index
 
-        val tab = tabs[index]
-        binding.geckoView.setSession(tab.session)
+        if (binding.geckoView.session !== tab.session) {
+            binding.geckoView.setSession(tab.session)
+        }
         tab.session.setActive(true)
 
         updateAddressBar(tab.url)
@@ -697,8 +775,9 @@ class MainActivity : AppCompatActivity() {
                 val toggleSwitch = row.findViewById<SwitchMaterial>(R.id.extEnableSwitch)
                 val removeBtn = row.findViewById<ImageButton>(R.id.btnExtRemove)
 
-                nameView.text = ext.metaData.name ?: ext.id
-                verView.text = "v${ext.metaData.version ?: "1.0"}"
+                val metadata = getExtensionMetadata(ext)
+                nameView.text = metadata.name
+                verView.text = "v${metadata.version}"
 
                 val cachedIcon = extensionIcons[ext.id]
                 if (cachedIcon != null) {
@@ -706,7 +785,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val action = extensionActions[ext.id]
-                openBtn.isEnabled = ext.metaData.enabled && action != null
+                openBtn.isEnabled = metadata.enabled && action != null
                 openBtn.setOnClickListener {
                     val act = extensionActions[ext.id]
                     if (act != null) {
@@ -717,7 +796,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                toggleSwitch.isChecked = ext.metaData.enabled
+                toggleSwitch.isChecked = metadata.enabled
                 toggleSwitch.setOnCheckedChangeListener { _, checked ->
                     val controller = runtime.webExtensionController
                     val op = if (checked) {
@@ -726,13 +805,13 @@ class MainActivity : AppCompatActivity() {
                         controller.disable(ext, WebExtensionController.EnableSource.USER)
                     }
                    op.accept({ updated ->
-    if (updated != null) {
-    installedExtensions[updated.id] = updated
-}
-    runOnUiThread { renderExtensions() }
-}, {
-                        runOnUiThread { toast("Could not update extension state") }
-                    })
+                       if (updated != null) {
+                           registerExtension(updated)
+                           runOnUiThread { renderExtensions() }
+                       }
+                   }, {
+                       runOnUiThread { toast("Could not update extension state") }
+                   })
                 }
 
                 removeBtn.setOnClickListener {
@@ -740,6 +819,7 @@ class MainActivity : AppCompatActivity() {
                         installedExtensions.remove(ext.id)
                         extensionActions.remove(ext.id)
                         extensionIcons.remove(ext.id)
+                        extensionMetadata.remove(ext.id)
                         runOnUiThread {
                             toast("Extension removed")
                             renderExtensions()
@@ -754,13 +834,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Refresh from GeckoView controller
-        runtime.webExtensionController.list().accept({ list ->
-            installedExtensions.clear()
-            list?.forEach { registerExtension(it) }
-            runOnUiThread { renderExtensions() }
-        }, {
-            runOnUiThread { renderExtensions() }
-        })
+        try {
+            runtime.webExtensionController.list().accept({ list ->
+                installedExtensions.clear()
+                extensionMetadata.clear()
+                list.orEmpty().forEach { registerExtension(it) }
+                runOnUiThread { renderExtensions() }
+            }, { error ->
+                Log.w(TAG, "Could not refresh installed extensions", error)
+                runOnUiThread { renderExtensions() }
+            })
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not request the installed extensions list", e)
+            renderExtensions()
+        }
 
         btnInstallUrl.setOnClickListener {
             val rawUrl = urlInput.text?.toString()?.trim().orEmpty()
@@ -821,23 +908,46 @@ class MainActivity : AppCompatActivity() {
 
     private fun installExtensionFromUri(uri: String, onSuccess: (() -> Unit)? = null) {
         toast("Installing extension...")
-        runtime.webExtensionController.install(uri).accept(
-            { ext: WebExtension? ->
-                if (ext != null) {
-                    registerExtension(ext)
+        try {
+            runtime.webExtensionController.install(uri).accept(
+                { ext: WebExtension? ->
+                    if (ext != null) {
+                        registerExtension(ext)
+                        runOnUiThread {
+                            toast("Installed: ${getExtensionMetadata(ext).name}")
+                            onSuccess?.invoke()
+                        }
+                    }
+                },
+                { err: Throwable? ->
                     runOnUiThread {
-                        toast("Installed: ${ext.metaData.name ?: ext.id}")
-                        onSuccess?.invoke()
+                        toast("Install failed: ${err?.message ?: "unknown error"}")
                     }
                 }
-            },
-            { err: Throwable? ->
-                runOnUiThread {
-                    toast("Install failed: ${err?.message ?: "unknown error"}")
-                }
-            }
-        )
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not start extension installation", e)
+            toast("Install failed: ${e.message ?: "unknown error"}")
+        }
     }
+
+    private fun getExtensionMetadata(extension: WebExtension): ExtensionMetadata =
+        extensionMetadata[extension.id] ?: readExtensionMetadata(extension).also {
+            extensionMetadata[extension.id] = it
+        }
+
+    private fun readExtensionMetadata(extension: WebExtension): ExtensionMetadata =
+        try {
+            val metadata = extension.metaData
+            ExtensionMetadata(
+                name = metadata.name ?: extension.id,
+                version = metadata.version ?: "1.0",
+                enabled = metadata.enabled
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not read metadata for ${extension.id}", e)
+            ExtensionMetadata(extension.id, "1.0", false)
+        }
 
     private fun queryDisplayName(uri: Uri): String? {
         contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -869,6 +979,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val TAG = "LiteWeb3"
         const val HOME_URL = "resource://android/assets/home.html"
     }
 }
