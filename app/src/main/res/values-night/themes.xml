@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.LiteWeb3" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent_primary</item>
+        <item name="colorSecondary">@color/accent_secondary</item>
+        <item name="android:windowBackground">@color/surface_bg</item>
+        <item name="android:statusBarColor">@color/surface_bar</item>
+        <item name="android:navigationBarColor">@color/surface_bar</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

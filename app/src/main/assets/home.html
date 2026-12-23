@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LiteWeb3</title>
+<style>
+  :root {
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --text: #111827;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --accent2: #06b6d4;
+    --border: #dde3ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f1a;
+      --card: #172033;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #60a5fa;
+      --accent2: #22d3ee;
+      --border: #273244;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 48px 20px 28px;
+  }
+  .logo {
+    width: 64px;
+    height: 64px;
+    border-radius: 18px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 800;
+    font-size: 26px;
+    box-shadow: 0 10px 24px rgba(37, 99, 235, 0.25);
+  }
+  h1 {
+    margin-top: 14px;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+  }
+  .subtitle {
+    margin-top: 4px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  form {
+    width: 100%;
+    max-width: 440px;
+    margin-top: 24px;
+  }
+  .search {
+    width: 100%;
+    padding: 13px 18px;
+    border-radius: 24px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font-size: 15px;
+    outline: none;
+  }
+  .grid {
+    width: 100%;
+    max-width: 440px;
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    text-decoration: none;
+    color: var(--text);
+  }
+  .card .title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .card .desc {
+    margin-top: 3px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .tip {
+    max-width: 440px;
+    margin-top: 28px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+  <div class="logo">L3</div>
+  <h1>LiteWeb3</h1>
+  <div class="subtitle">Lightweight Web3 &amp; Extension Browser</div>
+
+  <form onsubmit="go(event)">
+    <input id="q" class="search" type="text" placeholder="Search DuckDuckGo or paste URL..." autocomplete="off">
+  </form>
+
+  <div class="grid">
+    <a class="card" href="https://addons.mozilla.org/en-US/android/extensions/">
+      <span class="title">Add-ons Store</span>
+      <span class="desc">Install .xpi extensions</span>
+    </a>
+    <a class="card" href="https://addons.mozilla.org/en-US/firefox/addon/ether-metamask/">
+      <span class="title">MetaMask</span>
+      <span class="desc">Web3 Wallet Extension</span>
+    </a>
+    <a class="card" href="https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/">
+      <span class="title">uBlock Origin</span>
+      <span class="desc">Fast Ad Blocker</span>
+    </a>
+    <a class="card" href="https://www.google.com">
+      <span class="title">Google</span>
+      <span class="desc">Search the web</span>
+    </a>
+    <a class="card" href="https://webglsamples.org/">
+      <span class="title">WebGL Test</span>
+      <span class="desc">Check 3D game speed</span>
+    </a>
+    <a class="card" href="https://defillama.com/">
+      <span class="title">DeFiLlama</span>
+      <span class="desc">Web3 &amp; DeFi tracker</span>
+    </a>
+  </div>
+
+  <div class="tip">
+    Tap the puzzle icon on top to manage extensions or open wallet popups.
+    Use the 3-dot menu for Dark/Day mode, Desktop Site &amp; Fullscreen Game Mode.
+  </div>
+
+  <script>
+    function go(e) {
+      e.preventDefault();
+      var v = document.getElementById('q').value.trim();
+      if (!v) return;
+      if (v.startsWith('http://') || v.startsWith('https://')) {
+        location.href = v;
+      } else if (!v.includes(' ') && v.includes('.')) {
+        location.href = 'https://' + v;
+      } else {
+        location.href = 'https://duckduckgo.com/?q=' + encodeURIComponent(v);
+      }
+    }
+  </script>
+</body>
+</html>

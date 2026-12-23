@@ -1,0 +1,16 @@
+<resources>
+    <!-- Day (Light) Mode Palette -->
+    <color name="accent_primary">#2563EB</color>
+    <color name="accent_secondary">#06B6D4</color>
+    <color name="surface_bg">#F5F7FB</color>
+    <color name="surface_bar">#FFFFFF</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="surface_input">#EDF1F7</color>
+    <color name="divider_color">#DDE3EE</color>
+    <color name="text_primary">#111827</color>
+    <color name="text_secondary">#6B7280</color>
+    <color name="icon_tint">#1F2937</color>
+    <color name="badge_bg">#E0E7FF</color>
+    <color name="badge_text">#1D4ED8</color>
+    <color name="danger_tint">#DC2626</color>
+</resources>
