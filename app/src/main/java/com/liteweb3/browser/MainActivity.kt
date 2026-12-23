@@ -821,20 +821,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun installExtensionFromUri(uri: String, onSuccess: (() -> Unit)? = null) {
         toast("Installing extension...")
-       runtime.webExtensionController.install(uri).accept({ ext ->
-    if (ext != null) {
-        registerExtension(ext)
-        runOnUiThread {
-            toast("Installed: ${ext.metaData.name ?: ext.id}")
-            onSuccess?.invoke()
-        }
-    }
-}, {
-        }, { err ->
-            runOnUiThread {
-                toast("Install failed: ${err?.message ?: "unknown error"}")
+        runtime.webExtensionController.install(uri).accept(
+            { ext: WebExtension? ->
+                if (ext != null) {
+                    registerExtension(ext)
+                    runOnUiThread {
+                        toast("Installed: ${ext.metaData.name ?: ext.id}")
+                        onSuccess?.invoke()
+                    }
+                }
+            },
+            { err: Throwable? ->
+                runOnUiThread {
+                    toast("Install failed: ${err?.message ?: "unknown error"}")
+                }
             }
-        })
+        )
     }
 
     private fun queryDisplayName(uri: Uri): String? {
