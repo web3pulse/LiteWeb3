@@ -5,7 +5,8 @@ plugins {
 
 android {
     namespace = "com.liteweb3.browser"
-    compileSdk = 35
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.liteweb3.browser"
@@ -61,5 +62,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
 
     // Lightweight ARM64 GeckoView engine (supports WebExtensions, WebGL2, WebAssembly)
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:133.0.20241209150345")
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
 }
