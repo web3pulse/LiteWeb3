@@ -217,12 +217,13 @@ class MainActivity : AppCompatActivity() {
                 override fun onInstallPromptRequest(
                     extension: WebExtension,
                     permissions: Array<out String>,
-                    origins: Array<out String>
+                    origins: Array<out String>,
+                    dataCollectionPermissions: Array<out String>
                 ): GeckoResult<WebExtension.PermissionPromptResponse> {
                     val result = GeckoResult<WebExtension.PermissionPromptResponse>()
                     runOnUiThread {
                         if (isFinishing || isDestroyed) {
-                            result.complete(WebExtension.PermissionPromptResponse(false, false))
+                            result.complete(WebExtension.PermissionPromptResponse(false, false, false))
                             return@runOnUiThread
                         }
                         val name = getExtensionMetadata(extension).name
@@ -236,6 +237,11 @@ class MainActivity : AppCompatActivity() {
                             if (origins.isNotEmpty()) {
                                 append("\nSites access: ${origins.size} site pattern(s)")
                             }
+                            if (dataCollectionPermissions.isNotEmpty()) {
+                                append("\n\nData collection permissions requested (not granted):")
+                                dataCollectionPermissions.take(8).forEach { append("\n• ").append(it) }
+                                if (dataCollectionPermissions.size > 8) append("\n• ...and more")
+                            }
                         }
 
                         try {
@@ -247,13 +253,15 @@ class MainActivity : AppCompatActivity() {
                                     result.complete(
                                         WebExtension.PermissionPromptResponse(
                                             true,
-                                            true
+                                            true,
+                                            false
                                         )
                                     )
                                 }
                                 .setNegativeButton("Cancel") { _, _ ->
                                     result.complete(
                                         WebExtension.PermissionPromptResponse(
+                                            false,
                                             false,
                                             false
                                         )
@@ -262,7 +270,7 @@ class MainActivity : AppCompatActivity() {
                                 .show()
                         } catch (e: RuntimeException) {
                             Log.w(TAG, "Could not display the extension permission prompt", e)
-                            result.complete(WebExtension.PermissionPromptResponse(false, false))
+                            result.complete(WebExtension.PermissionPromptResponse(false, false, false))
                         }
                     }
                     return result
