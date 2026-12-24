@@ -2,6 +2,7 @@ package com.liteweb3.browser
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -24,6 +25,9 @@ class LiteWeb3App : Application() {
             .javaScriptEnabled(true)
             .extensionsWebAPIEnabled(true)
             .extensionsProcessEnabled(true)
+            .lowMemoryDetection(true)
+            .remoteDebuggingEnabled(false)
+            .crashHandler(null)
             .consoleOutput(false)
             .preferredColorScheme(
                 if (isDark) GeckoRuntimeSettings.COLOR_SCHEME_DARK
@@ -32,6 +36,11 @@ class LiteWeb3App : Application() {
             .build()
 
         geckoRuntime = GeckoRuntime.create(this, settings)
+        geckoRuntime.setDelegate(object : GeckoRuntime.Delegate {
+            override fun onShutdown() {
+                Log.e("LiteWeb3", "Gecko runtime shut down")
+            }
+        })
     }
 
     fun applyColorScheme(isDark: Boolean) {

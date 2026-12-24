@@ -62,6 +62,17 @@ class MainActivity : AppCompatActivity() {
     private var isManualFullscreen = false
     private var isWebFullscreen = false
 
+    private fun isActivityUsable(): Boolean = !isFinishing && !isDestroyed
+
+    private fun runOnUiThreadIfUsable(
+        action: () -> Unit,
+        onUnavailable: () -> Unit = {}
+    ) {
+        runOnUiThread {
+            if (isActivityUsable()) action() else onUnavailable()
+        }
+    }
+
     private data class ExtensionMetadata(
         val name: String,
         val version: String,
@@ -222,7 +233,7 @@ class MainActivity : AppCompatActivity() {
                 ): GeckoResult<WebExtension.PermissionPromptResponse> {
                     val result = GeckoResult<WebExtension.PermissionPromptResponse>()
                     runOnUiThread {
-                        if (isFinishing || isDestroyed) {
+                        if (!isActivityUsable()) {
                             result.complete(WebExtension.PermissionPromptResponse(false, false, false))
                             return@runOnUiThread
                         }
@@ -252,8 +263,8 @@ class MainActivity : AppCompatActivity() {
                                 .setPositiveButton("Allow") { _, _ ->
                                     result.complete(
                                         WebExtension.PermissionPromptResponse(
-                                            true,
-                                            true,
+                                            isActivityUsable(),
+                                            isActivityUsable(),
                                             false
                                         )
                                     )
@@ -282,8 +293,8 @@ class MainActivity : AppCompatActivity() {
 
         try {
             controller.list().accept({ list ->
-                list.orEmpty().forEach { extension ->
-                    registerExtension(extension)
+                runOnUiThreadIfUsable {
+                    list.orEmpty().forEach(::registerExtension)
                 }
             }, { error ->
                 Log.w(TAG, "Could not load installed extensions", error)
@@ -298,9 +309,9 @@ class MainActivity : AppCompatActivity() {
         extensionMetadata[extension.id] = readExtensionMetadata(extension)
 
         try {
-            extension.metaData.icon?.getBitmap(72)?.accept({ bitmap ->
+            extension.metaData.icon?.getBitmap(32)?.accept({ bitmap ->
                 if (bitmap != null) {
-                    extensionIcons[extension.id] = bitmap
+                    runOnUiThreadIfUsable { extensionIcons[extension.id] = bitmap }
                 }
             }, { error ->
                 Log.w(TAG, "Could not load the icon for ${extension.id}", error)
@@ -316,11 +327,11 @@ class MainActivity : AppCompatActivity() {
                     session: GeckoSession?,
                     action: WebExtension.Action
                 ) {
-                    extensionActions[ext.id] = action
+                    runOnUiThreadIfUsable { extensionActions[ext.id] = action }
                     try {
-                        action.icon?.getBitmap(72)?.accept({ bitmap ->
+                        action.icon?.getBitmap(32)?.accept({ bitmap ->
                             if (bitmap != null) {
-                                extensionIcons[ext.id] = bitmap
+                                runOnUiThreadIfUsable { extensionIcons[ext.id] = bitmap }
                             }
                         }, { error ->
                             Log.w(TAG, "Could not load the action icon for ${ext.id}", error)
@@ -335,17 +346,22 @@ class MainActivity : AppCompatActivity() {
                     session: GeckoSession?,
                     action: WebExtension.Action
                 ) {
-                    extensionActions[ext.id] = action
+                    runOnUiThreadIfUsable { extensionActions[ext.id] = action }
                 }
 
                 override fun onOpenPopup(
                     ext: WebExtension,
                     action: WebExtension.Action
                 ): GeckoResult<GeckoSession> {
-                    extensionActions[ext.id] = action
+                    if (!isActivityUsable()) {
+                        return GeckoResult.fromException(
+                            IllegalStateException("Activity is no longer available")
+                        )
+                    }
+                    runOnUiThreadIfUsable { extensionActions[ext.id] = action }
                     val popupSession = GeckoSession()
                     runOnUiThread {
-                        if (isFinishing || isDestroyed) {
+                        if (!isActivityUsable()) {
                             popupSession.close()
                         } else {
                             showExtensionPopup(getExtensionMetadata(ext).name, popupSession)
@@ -358,9 +374,12 @@ class MainActivity : AppCompatActivity() {
                     ext: WebExtension,
                     action: WebExtension.Action
                 ): GeckoResult<GeckoSession>? {
+                    if (!isActivityUsable()) return null
                     if (activePopupDialog?.isShowing == true) {
-                        activePopupDialog?.dismiss()
-                        activePopupDialog = null
+                        runOnUiThreadIfUsable {
+                            activePopupDialog?.dismiss()
+                            activePopupDialog = null
+                        }
                         return null
                     }
                     return onOpenPopup(ext, action)
@@ -376,6 +395,11 @@ class MainActivity : AppCompatActivity() {
                     source: WebExtension,
                     details: WebExtension.CreateTabDetails
                 ): GeckoResult<GeckoSession> {
+                    if (!isActivityUsable()) {
+                        return GeckoResult.fromException(
+                            IllegalStateException("Activity is no longer available")
+                        )
+                    }
                     val targetUrl = details.url ?: HOME_URL
                     val makeActive = details.active != false
                     val newTab = createNewTab(targetUrl, switchTo = makeActive, loadImmediately = false)
@@ -389,6 +413,10 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("InflateParams")
     private fun showExtensionPopup(title: String, popupSession: GeckoSession) {
+        if (!isActivityUsable()) {
+            popupSession.close()
+            return
+        }
         activePopupDialog?.dismiss()
 
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_extension_popup, null)
@@ -402,9 +430,25 @@ class MainActivity : AppCompatActivity() {
 
         popupSession.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
-                val tab = createNewTab(uri, switchTo = true, loadImmediately = false)
-                activePopupDialog?.dismiss()
-                return GeckoResult.fromValue(tab.session)
+                if (!isActivityUsable()) {
+                    return GeckoResult.fromException(
+                        IllegalStateException("Activity is no longer available")
+                    )
+                }
+                val result = GeckoResult<GeckoSession>()
+                runOnUiThreadIfUsable(
+                    action = {
+                        val tab = createNewTab(uri, switchTo = true, loadImmediately = false)
+                        activePopupDialog?.dismiss()
+                        result.complete(tab.session)
+                    },
+                    onUnavailable = {
+                        result.completeExceptionally(
+                            IllegalStateException("Activity is no longer available")
+                        )
+                    }
+                )
+                return result
             }
         }
 
@@ -445,6 +489,7 @@ class MainActivity : AppCompatActivity() {
 
         attachSessionDelegates(tab)
         session.open(runtime)
+        session.setActive(false)
 
         tabs.add(tab)
         if (switchTo || activeTabIndex == -1) {
@@ -472,7 +517,7 @@ class MainActivity : AppCompatActivity() {
                 tab.url = url ?: HOME_URL
                 if (tab === currentTab()) {
                     runOnUiThread {
-                        if (!isFinishing && !isDestroyed &&
+                        if (isActivityUsable() &&
                             tab === currentTab() && !binding.urlEditText.hasFocus()
                         ) {
                             updateAddressBar(tab.url)
@@ -485,7 +530,7 @@ class MainActivity : AppCompatActivity() {
                 tab.canGoBack = canGoBack
                 if (tab === currentTab()) {
                     runOnUiThread {
-                        if (!isFinishing && !isDestroyed && tab === currentTab()) {
+                        if (isActivityUsable() && tab === currentTab()) {
                             updateNavButtons(tab)
                         }
                     }
@@ -496,7 +541,7 @@ class MainActivity : AppCompatActivity() {
                 tab.canGoForward = canGoForward
                 if (tab === currentTab()) {
                     runOnUiThread {
-                        if (!isFinishing && !isDestroyed && tab === currentTab()) {
+                        if (isActivityUsable() && tab === currentTab()) {
                             updateNavButtons(tab)
                         }
                     }
@@ -504,8 +549,24 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession> {
-                val newTab = createNewTab(uri, switchTo = true, loadImmediately = false)
-                return GeckoResult.fromValue(newTab.session)
+                if (!isActivityUsable()) {
+                    return GeckoResult.fromException(
+                        IllegalStateException("Activity is no longer available")
+                    )
+                }
+                val result = GeckoResult<GeckoSession>()
+                runOnUiThreadIfUsable(
+                    action = {
+                        val newTab = createNewTab(uri, switchTo = true, loadImmediately = false)
+                        result.complete(newTab.session)
+                    },
+                    onUnavailable = {
+                        result.completeExceptionally(
+                            IllegalStateException("Activity is no longer available")
+                        )
+                    }
+                )
+                return result
             }
         }
 
@@ -535,10 +596,18 @@ class MainActivity : AppCompatActivity() {
             override fun onFullScreen(s: GeckoSession, fullScreen: Boolean) {
                 isWebFullscreen = fullScreen
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
+                    if (isActivityUsable()) {
                         applyFullscreenUi(fullScreen || isManualFullscreen)
                     }
                 }
+            }
+
+            override fun onCrash(s: GeckoSession) {
+                Log.e(TAG, "Gecko content process crashed for tab ${tab.id} (${tab.url})")
+            }
+
+            override fun onKill(s: GeckoSession) {
+                Log.e(TAG, "Gecko content process killed for tab ${tab.id} (${tab.url})")
             }
         }
     }
@@ -547,17 +616,14 @@ class MainActivity : AppCompatActivity() {
         if (index !in tabs.indices) return
 
         val tab = tabs[index]
-        val previousTab = currentTab()
-        if (previousTab?.session !== tab.session) {
-            previousTab?.session?.setActive(false)
-        }
         activeTabIndex = index
+        tabs.forEachIndexed { tabIndex, browserTab ->
+            browserTab.session.setActive(tabIndex == index)
+        }
 
         if (binding.geckoView.session !== tab.session) {
             binding.geckoView.setSession(tab.session)
         }
-        tab.session.setActive(true)
-
         updateAddressBar(tab.url)
         updateNavButtons(tab)
         binding.progressBar.isVisible = tab.progress in 1..99
@@ -662,6 +728,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMainMenu(anchor: View) {
+        if (!isActivityUsable()) return
         val tab = currentTab() ?: return
         val isDark = LiteWeb3App.isDarkModeEnabled(this)
 
@@ -704,9 +771,9 @@ class MainActivity : AppCompatActivity() {
                 7 -> {
                     runtime.storageController.clearData(StorageController.ClearFlags.ALL)
                         .accept({
-                            runOnUiThread { toast("Cache & cookies cleared") }
+                            runOnUiThreadIfUsable { toast("Cache & cookies cleared") }
                         }, {
-                            runOnUiThread { toast("Failed to clear data") }
+                            runOnUiThreadIfUsable { toast("Failed to clear data") }
                         })
                 }
             }
@@ -717,6 +784,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("InflateParams")
     private fun showTabsDialog() {
+        if (!isActivityUsable()) return
         val dialog = BottomSheetDialog(this)
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_tabs, null)
         val container = view.findViewById<LinearLayout>(R.id.tabsContainer)
@@ -759,6 +827,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("InflateParams")
     private fun showExtensionsDialog() {
+        if (!isActivityUsable()) return
         val dialog = BottomSheetDialog(this)
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_extensions, null)
         val listContainer = view.findViewById<LinearLayout>(R.id.extensionsListContainer)
@@ -814,26 +883,28 @@ class MainActivity : AppCompatActivity() {
                     }
                    op.accept({ updated ->
                        if (updated != null) {
-                           registerExtension(updated)
-                           runOnUiThread { renderExtensions() }
+                           runOnUiThreadIfUsable {
+                               registerExtension(updated)
+                               renderExtensions()
+                           }
                        }
                    }, {
-                       runOnUiThread { toast("Could not update extension state") }
+                       runOnUiThreadIfUsable { toast("Could not update extension state") }
                    })
                 }
 
                 removeBtn.setOnClickListener {
                     runtime.webExtensionController.uninstall(ext).accept({
-                        installedExtensions.remove(ext.id)
-                        extensionActions.remove(ext.id)
-                        extensionIcons.remove(ext.id)
-                        extensionMetadata.remove(ext.id)
-                        runOnUiThread {
+                        runOnUiThreadIfUsable {
+                            installedExtensions.remove(ext.id)
+                            extensionActions.remove(ext.id)
+                            extensionIcons.remove(ext.id)
+                            extensionMetadata.remove(ext.id)
                             toast("Extension removed")
                             renderExtensions()
                         }
                     }, {
-                        runOnUiThread { toast("Uninstall failed") }
+                        runOnUiThreadIfUsable { toast("Uninstall failed") }
                     })
                 }
 
@@ -844,13 +915,15 @@ class MainActivity : AppCompatActivity() {
         // Refresh from GeckoView controller
         try {
             runtime.webExtensionController.list().accept({ list ->
-                installedExtensions.clear()
-                extensionMetadata.clear()
-                list.orEmpty().forEach { registerExtension(it) }
-                runOnUiThread { renderExtensions() }
+                runOnUiThreadIfUsable {
+                    installedExtensions.clear()
+                    extensionMetadata.clear()
+                    list.orEmpty().forEach { registerExtension(it) }
+                    renderExtensions()
+                }
             }, { error ->
                 Log.w(TAG, "Could not refresh installed extensions", error)
-                runOnUiThread { renderExtensions() }
+                runOnUiThreadIfUsable { renderExtensions() }
             })
         } catch (e: RuntimeException) {
             Log.w(TAG, "Could not request the installed extensions list", e)
@@ -920,15 +993,15 @@ class MainActivity : AppCompatActivity() {
             runtime.webExtensionController.install(uri).accept(
                 { ext: WebExtension? ->
                     if (ext != null) {
-                        registerExtension(ext)
-                        runOnUiThread {
+                        runOnUiThreadIfUsable {
+                            registerExtension(ext)
                             toast("Installed: ${getExtensionMetadata(ext).name}")
                             onSuccess?.invoke()
                         }
                     }
                 },
                 { err: Throwable? ->
-                    runOnUiThread {
+                    runOnUiThreadIfUsable {
                         toast("Install failed: ${err?.message ?: "unknown error"}")
                     }
                 }
@@ -988,6 +1061,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "LiteWeb3"
-        const val HOME_URL = "resource://android/assets/home.html"
+        const val HOME_URL = "https://duckduckgo.com"
     }
 }
