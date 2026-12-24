@@ -65,8 +65,8 @@ class MainActivity : AppCompatActivity() {
     private fun isActivityUsable(): Boolean = !isFinishing && !isDestroyed
 
     private fun runOnUiThreadIfUsable(
-        action: () -> Unit,
-        onUnavailable: () -> Unit = {}
+        onUnavailable: () -> Unit = {},
+        action: () -> Unit
     ) {
         runOnUiThread {
             if (isActivityUsable()) action() else onUnavailable()
